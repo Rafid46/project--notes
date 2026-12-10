@@ -38,6 +38,7 @@ import Header from "./header";
 export default function HomeClient() {
   const { isSignedIn } = useAppUser();
   const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [unfilteredNotesCount, setUnfilteredNotesCount] = useState(0);
   const [selectedNoteId, setSelectedNoteId] = useState<string>("note-1");
   const [selectedLabel, setSelectedLabel] = useState<Label | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("whiteboard");
@@ -99,8 +100,18 @@ export default function HomeClient() {
         (page) => page.notes as unknown as BackendNoteItem[],
       );
       setNotes(allFetchedNotes.map(mapBackendNoteToNoteItem));
+      if (!debouncedQuery.trim()) {
+        const total = notesData.pages[0]?.total;
+        setUnfilteredNotesCount(
+          typeof total === "number" ? total : allFetchedNotes.length,
+        );
+      }
     }
-  }, [notesData]);
+  }, [notesData, debouncedQuery]);
+
+  const totalNotesCount = debouncedQuery.trim()
+    ? unfilteredNotesCount
+    : notes.length;
 
   useEffect(() => {
     const handleDragEnter = (e: DragEvent) => {
@@ -138,7 +149,7 @@ export default function HomeClient() {
         dragCounterRef.current = 0;
         setIsDraggingOver(false);
 
-        if (notes.length >= 5) {
+        if (totalNotesCount >= 5) {
           setLimitNotice("You can only post up to 5 notes for now.");
           return;
         }
@@ -172,7 +183,7 @@ export default function HomeClient() {
       window.removeEventListener("dragleave", handleDragLeave);
       window.removeEventListener("drop", handleDrop);
     };
-  }, [isNoteModalOpen, closeNoteModal]);
+  }, [isNoteModalOpen, closeNoteModal, isSignedIn, totalNotesCount]);
 
   useEffect(() => {
     setViewMode(getSavedDefaultView());
@@ -228,7 +239,7 @@ export default function HomeClient() {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (
         !isSignedIn ||
-        notes.length >= 5 ||
+        totalNotesCount >= 5 ||
         popoverConfig.isOpen ||
         isNoteModalOpen ||
         e.target instanceof HTMLInputElement ||
@@ -257,7 +268,7 @@ export default function HomeClient() {
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [popoverConfig.isOpen, isNoteModalOpen, isSignedIn, notes.length]);
+  }, [popoverConfig.isOpen, isNoteModalOpen, isSignedIn, totalNotesCount]);
 
   useEffect(() => {
     const handleGlobalPaste = async (e: ClipboardEvent) => {
@@ -273,7 +284,7 @@ export default function HomeClient() {
 
       if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
         e.preventDefault();
-        if (notes.length >= 5) {
+        if (totalNotesCount >= 5) {
           setLimitNotice("You can only post up to 5 notes for now.");
           return;
         }
@@ -300,7 +311,7 @@ export default function HomeClient() {
       if (urls.length === 0) return;
 
       e.preventDefault();
-      if (notes.length >= 5) {
+      if (totalNotesCount >= 5) {
         setLimitNotice("You can only post up to 5 notes for now.");
         return;
       }
@@ -324,7 +335,7 @@ export default function HomeClient() {
     isNoteModalOpen,
     closeNoteModal,
     isSignedIn,
-    notes.length,
+    totalNotesCount,
   ]);
 
   const prevIsNoteModalOpen = useRef(isNoteModalOpen);
@@ -389,7 +400,7 @@ export default function HomeClient() {
     linkPreviews?: NoteItem["linkPreviews"];
     files?: NoteItem["files"];
   }) => {
-    if (notes.length >= 5) {
+    if (totalNotesCount >= 5) {
       setLimitNotice("You can only post up to 5 notes for now.");
       return;
     }
@@ -399,6 +410,7 @@ export default function HomeClient() {
       ...newNoteData,
     };
     setNotes((prev) => addNoteToState(prev, newNote));
+    setUnfilteredNotesCount((c) => c + 1);
     registerChange(
       tempId,
       {
@@ -420,6 +432,7 @@ export default function HomeClient() {
 
   const handleDeleteNote = (noteId: string) => {
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setUnfilteredNotesCount((c) => Math.max(0, c - 1));
     const modalState = useNoteModalStore.getState();
     if (modalState.selectedNoteId === noteId) {
       modalState.closeNoteModal();
@@ -428,6 +441,7 @@ export default function HomeClient() {
 
   const handleArchiveNote = (noteId: string) => {
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setUnfilteredNotesCount((c) => Math.max(0, c - 1));
     const modalState = useNoteModalStore.getState();
     if (modalState.selectedNoteId === noteId) {
       modalState.closeNoteModal();
@@ -484,7 +498,7 @@ export default function HomeClient() {
     category?: string,
   ) => {
     if (isNoteModalOpen) return;
-    if (notes.length >= 5) {
+    if (totalNotesCount >= 5) {
       setLimitNotice("You can only post up to 5 notes for now.");
       return;
     }
@@ -610,19 +624,20 @@ export default function HomeClient() {
         isAiChatOpen={isAiChatOpen}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        notesCount={notes.length}
+        notesCount={totalNotesCount}
       />
 
       <AiChatDrawer
         isOpen={isAiChatOpen}
         onClose={() => setIsAiChatOpen(false)}
         selectedLabel={selectedLabel}
-        notesCount={notes.length}
+        notesCount={totalNotesCount}
         onNoteCreated={(createdNote) => {
           setNotes((prev) => [
             createdNote,
             ...prev.filter((n) => n.id !== createdNote.id),
           ]);
+          setUnfilteredNotesCount((c) => c + 1);
         }}
         onOpenNote={(noteId) => {
           setSelectedNoteId(noteId);

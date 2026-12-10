@@ -16,6 +16,7 @@ import {
   BookmarkPlus,
   Loader2,
   Square,
+  AlertCircle,
 } from "lucide-react";
 import axios from "axios";
 import type { Label, NoteItem } from "@/features/home/types";
@@ -127,6 +128,10 @@ export default function AiChatDrawer({
   }, [isOpen, onClose]);
 
   const handleFileSelect = (file: File | null) => {
+    if (isAtLimit) {
+      onLimitReached?.();
+      return;
+    }
     setFileError(null);
     if (!file) {
       setAttachedFile(null);
@@ -140,6 +145,10 @@ export default function AiChatDrawer({
   };
 
   const handleSend = async (promptOverride?: string) => {
+    if (isAtLimit) {
+      onLimitReached?.();
+      return;
+    }
     const textValue = (promptOverride ?? input).trim();
     if ((!textValue && !attachedFile) || aiConvert.isPending) return;
 
@@ -147,7 +156,8 @@ export default function AiChatDrawer({
     const userMessage: AiChatMessage = {
       id: `user-${Date.now()}`,
       role: "user",
-      text: textValue || `Convert attached file: ${currentFile?.name ?? "file"}`,
+      text:
+        textValue || `Convert attached file: ${currentFile?.name ?? "file"}`,
       fileName: currentFile?.name,
       createdAt: Date.now(),
     };
@@ -170,9 +180,7 @@ export default function AiChatDrawer({
     try {
       const response = await aiConvert.mutateAsync({
         file: currentFile,
-        text: currentFile
-          ? textValue || undefined
-          : textValue,
+        text: currentFile ? textValue || undefined : textValue,
         command: currentFile
           ? textValue || "Convert this file into clear, well-structured notes."
           : textValue,
@@ -261,6 +269,7 @@ export default function AiChatDrawer({
       onLimitReached?.();
       return;
     }
+    if (savingMessageId !== null) return;
     setSavingMessageId(messageId);
     try {
       const activeLabelId =
@@ -394,8 +403,9 @@ export default function AiChatDrawer({
                       <button
                         key={prompt}
                         type="button"
+                        disabled={isAtLimit || aiConvert.isPending}
                         onClick={() => handleSend(prompt)}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-secondary/70 cursor-pointer"
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-border/70 bg-background/70 px-3.5 py-2.5 text-left text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-secondary/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
                         <span className="line-clamp-2">{prompt}</span>
                         <ArrowUp
@@ -452,7 +462,9 @@ export default function AiChatDrawer({
                                 >
                                   {msg.isSaved && <Check size={10} />}
                                   <span>
-                                    {msg.isSaved ? "Saved to board" : "Draft preview"}
+                                    {msg.isSaved
+                                      ? "Saved to board"
+                                      : "Draft preview"}
                                   </span>
                                 </span>
 
@@ -538,11 +550,13 @@ export default function AiChatDrawer({
                                 ) : (
                                   <button
                                     type="button"
-                                    disabled={savingMessageId === msg.id}
+                                    disabled={
+                                      isAtLimit || savingMessageId !== null
+                                    }
                                     onClick={() =>
                                       handleSaveDraft(msg.id, msg.note!)
                                     }
-                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#BBDC12] px-3.5 text-xs font-semibold text-[#004030] transition-all hover:bg-[#BBDC12]/90 disabled:opacity-60 cursor-pointer"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#BBDC12] px-3.5 text-xs font-semibold text-[#004030] transition-all hover:bg-[#BBDC12]/90 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
                                   >
                                     {savingMessageId === msg.id ? (
                                       <Loader2
@@ -589,12 +603,14 @@ export default function AiChatDrawer({
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      effectiveAutoSave ? "bg-[#7e9800] dark:bg-[#BBDC12]" : "bg-muted-foreground"
+                      effectiveAutoSave
+                        ? "bg-[#7e9800] dark:bg-[#BBDC12]"
+                        : "bg-muted-foreground"
                     }`}
                   />
                   <span>
                     {isAtLimit
-                      ? "Preview only (5/5 limit)"
+                      ? "Max limit reached (5/5)"
                       : effectiveAutoSave
                         ? "Auto-save to board"
                         : "Preview before saving"}
@@ -627,7 +643,10 @@ export default function AiChatDrawer({
               {attachedFile && (
                 <div className="mb-2 flex items-center justify-between rounded-xl border border-border/80 bg-secondary/60 px-3 py-1.5 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <FileText size={13} className="shrink-0 text-muted-foreground" />
+                    <FileText
+                      size={13}
+                      className="shrink-0 text-muted-foreground"
+                    />
                     <span className="truncate font-medium text-foreground">
                       {attachedFile.name}
                     </span>
@@ -649,12 +668,19 @@ export default function AiChatDrawer({
                 </p>
               )}
 
-              <div className="flex items-end gap-2 rounded-2xl border border-border/80 bg-background px-3 py-2 shadow-2xs focus-within:border-foreground/30">
+              <div
+                className={`flex items-end gap-2 rounded-2xl border px-3 py-2 shadow-2xs ${
+                  isAtLimit
+                    ? "border-destructive/40 bg-destructive/5"
+                    : "border-border/80 bg-background focus-within:border-foreground/30"
+                }`}
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept=".txt,.md,.csv,.docx,.pdf,image/*,audio/*"
                   className="hidden"
+                  disabled={isAtLimit}
                   onChange={(e) => {
                     handleFileSelect(e.target.files?.[0] ?? null);
                     e.target.value = "";
@@ -665,31 +691,46 @@ export default function AiChatDrawer({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
+                      disabled={isAtLimit}
                       onClick={() => fileInputRef.current?.click()}
                       aria-label="Attach file"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground cursor-pointer"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Paperclip size={16} />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent>Attach file (PDF, DOCX, image, text)</TooltipContent>
+                  <TooltipContent>
+                    {isAtLimit
+                      ? "Max limit reached (5/5 notes)"
+                      : "Attach file (PDF, DOCX, image, text)"}
+                  </TooltipContent>
                 </Tooltip>
 
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Describe the note or instructions..."
-                  className="max-h-[300px] min-h-8 flex-1 resize-none overflow-y-hidden bg-transparent py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none sidebar-scrollbar"
-                />
+                {isAtLimit ? (
+                  <div className="flex min-h-8 flex-1 items-center gap-2 py-1.5 text-xs font-medium text-destructive">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>Max limit reached of notes</span>
+                  </div>
+                ) : (
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Describe the note or instructions..."
+                    className="max-h-[300px] min-h-8 flex-1 resize-none overflow-y-hidden bg-transparent py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none sidebar-scrollbar"
+                  />
+                )}
 
                 <button
                   type="button"
-                  onClick={aiConvert.isPending ? handleStop : () => handleSend()}
+                  onClick={
+                    aiConvert.isPending ? handleStop : () => handleSend()
+                  }
                   disabled={
-                    !aiConvert.isPending && !input.trim() && !attachedFile
+                    !aiConvert.isPending &&
+                    (isAtLimit || (!input.trim() && !attachedFile))
                   }
                   aria-label={
                     aiConvert.isPending ? "Stop generating" : "Generate note"
