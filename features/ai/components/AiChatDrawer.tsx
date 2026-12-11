@@ -19,12 +19,14 @@ import {
   AlertCircle,
 } from "lucide-react";
 import axios from "axios";
-import type { Label, NoteItem } from "@/features/home/types";
+import type { NoteItem } from "@/features/home/types";
 import {
   extractStructuredContent,
   mapBackendNoteToNoteItem,
+  sanitizeAiNote,
   type BackendNoteItem,
 } from "@/features/notes/utils/note-content";
+import { useUpdateNote } from "@/features/notes/hooks/useNotes";
 import { useAiConvert, useSaveAiNote } from "../hooks/useAiConvert";
 import type { AiChatMessage, AiGeneratedNoteDraft } from "../types";
 import {
@@ -36,7 +38,6 @@ import {
 interface AiChatDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  selectedLabel?: Label | null;
   notesCount: number;
   onNoteCreated: (note: NoteItem) => void;
   onOpenNote: (noteId: string) => void;
@@ -72,7 +73,6 @@ function getErrorMessage(error: unknown): string {
 export default function AiChatDrawer({
   isOpen,
   onClose,
-  selectedLabel,
   notesCount,
   onNoteCreated,
   onOpenNote,
@@ -82,7 +82,6 @@ export default function AiChatDrawer({
   const [input, setInput] = useState("");
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [autoSave, setAutoSave] = useState(true);
-  const [applyActiveLabel, setApplyActiveLabel] = useState(true);
   const [fileError, setFileError] = useState<string | null>(null);
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
 
@@ -93,6 +92,7 @@ export default function AiChatDrawer({
 
   const aiConvert = useAiConvert();
   const saveAiNote = useSaveAiNote();
+  const updateNote = useUpdateNote();
 
   const isAtLimit = notesCount >= MAX_NOTES_LIMIT;
   const effectiveAutoSave = autoSave && !isAtLimit;
@@ -169,11 +169,6 @@ export default function AiChatDrawer({
     }
     setFileError(null);
 
-    const activeLabelName =
-      applyActiveLabel && selectedLabel ? selectedLabel.name : undefined;
-    const activeLabelId =
-      applyActiveLabel && selectedLabel ? selectedLabel.id : undefined;
-
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -182,17 +177,18 @@ export default function AiChatDrawer({
         file: currentFile,
         text: currentFile ? textValue || undefined : textValue,
         command: currentFile
-          ? textValue || "Convert this file into clear, well-structured notes."
-          : textValue,
+          ? textValue
+            ? `${textValue}. Do not add labels, placeholders, or meta-commentary.`
+            : "Convert this file into clear, concise notes without adding labels, placeholders, or meta-commentary."
+          : "Include only the exact note content requested by the user. Do not add summary filler, placeholders, Command/Action/Notes logs, extra bullet takeaways, or labels. If the user asks to add a short item or phrase to notes, keep only that text without expanding or explaining it.",
         saveToDb: effectiveAutoSave,
-        labelId: activeLabelId,
-        labels: activeLabelName ? [activeLabelName] : undefined,
         signal: controller.signal,
       });
 
       if (controller.signal.aborted) return;
 
       const rawNote = response.note;
+      const sanitized = sanitizeAiNote(rawNote);
       const isSavedRecord =
         effectiveAutoSave &&
         "id" in rawNote &&
@@ -200,16 +196,41 @@ export default function AiChatDrawer({
         rawNote.id.length > 0;
 
       if (isSavedRecord) {
-        const mapped = mapBackendNoteToNoteItem(rawNote as BackendNoteItem);
+        const savedId = rawNote.id as string;
+        if (sanitized.hadChanges) {
+          try {
+            await updateNote.mutateAsync({
+              id: savedId,
+              payload: {
+                title: sanitized.title,
+                content: sanitized.serializedContent,
+                plainText: sanitized.plainText,
+                labels: [],
+                labelId: null,
+              },
+            });
+          } catch {}
+        }
+        const cleanedBackendNote: BackendNoteItem = {
+          ...(rawNote as BackendNoteItem),
+          title: sanitized.title,
+          content: sanitized.content,
+          plainText: sanitized.plainText,
+          labels: [],
+          labelId: null,
+          category: null,
+          label: undefined,
+        };
+        const mapped = mapBackendNoteToNoteItem(cleanedBackendNote);
         onNoteCreated(mapped);
       }
 
       const draft: AiGeneratedNoteDraft = {
         id: "id" in rawNote ? rawNote.id : undefined,
-        title: rawNote.title || "AI Generated Note",
-        plainText: rawNote.plainText || "",
-        content: rawNote.content as AiGeneratedNoteDraft["content"],
-        labels: Array.isArray(rawNote.labels) ? rawNote.labels : [],
+        title: sanitized.title,
+        plainText: sanitized.plainText,
+        content: sanitized.content as AiGeneratedNoteDraft["content"],
+        labels: [],
       };
 
       const assistantMessage: AiChatMessage = {
@@ -272,16 +293,24 @@ export default function AiChatDrawer({
     if (savingMessageId !== null) return;
     setSavingMessageId(messageId);
     try {
-      const activeLabelId =
-        applyActiveLabel && selectedLabel ? selectedLabel.id : undefined;
+      const serializedContent =
+        typeof draft.content === "string"
+          ? draft.content
+          : JSON.stringify(draft.content);
       const saved = await saveAiNote.mutateAsync({
         title: draft.title,
-        content: draft.content as string,
+        content: serializedContent,
         plainText: draft.plainText,
-        labels: draft.labels,
-        labelId: activeLabelId,
+        labels: [],
+        labelId: null,
       });
-      const mapped = mapBackendNoteToNoteItem(saved);
+      const mapped = mapBackendNoteToNoteItem({
+        ...saved,
+        labels: [],
+        labelId: null,
+        category: null,
+        label: undefined,
+      });
       onNoteCreated(mapped);
 
       setMessages((prev) =>
@@ -616,28 +645,6 @@ export default function AiChatDrawer({
                         : "Preview before saving"}
                   </span>
                 </button>
-
-                {selectedLabel && (
-                  <button
-                    type="button"
-                    onClick={() => setApplyActiveLabel((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                      applyActiveLabel
-                        ? "border-border bg-secondary text-foreground"
-                        : "border-border/60 bg-transparent text-muted-foreground"
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{
-                        backgroundColor: selectedLabel.color || "currentColor",
-                      }}
-                    />
-                    <span className="max-w-[110px] truncate">
-                      {selectedLabel.name}
-                    </span>
-                  </button>
-                )}
               </div>
 
               {attachedFile && (

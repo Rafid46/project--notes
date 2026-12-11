@@ -630,7 +630,6 @@ export default function HomeClient() {
       <AiChatDrawer
         isOpen={isAiChatOpen}
         onClose={() => setIsAiChatOpen(false)}
-        selectedLabel={selectedLabel}
         notesCount={totalNotesCount}
         onNoteCreated={(createdNote) => {
           setNotes((prev) => [
