@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Archive,
@@ -10,6 +10,8 @@ import {
   X,
   AlertTriangle,
   Fullscreen,
+  Loader2,
+  ChevronRight,
 } from "lucide-react";
 import {
   Dialog,
@@ -36,27 +38,55 @@ import {
   useEmptyBin,
 } from "@/features/notes/hooks/useNotes";
 import { getCardTextColor } from "@/features/notes/utils/utils";
+import NoteLabel, { getNoteLabels } from "./NoteLabel";
 import type { NoteItem } from "@/features/home/types";
 
 interface ArchiveBinModalProps {
   mode: "archive" | "bin";
   isOpen: boolean;
   onClose: () => void;
-}
-
-function stripHtml(html: string): string {
-  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  onRestoreStart?: (note: NoteItem) => void;
+  onRestoreEnd?: (noteId: string) => void;
 }
 
 export default function ArchiveBinModal({
   mode,
   isOpen,
   onClose,
+  onRestoreStart,
+  onRestoreEnd,
 }: ArchiveBinModalProps) {
   const isBin = mode === "bin";
+  const [cols, setCols] = useState(2);
   const [confirmEmptyOpen, setConfirmEmptyOpen] = useState(false);
   const [noteToPermanentDelete, setNoteToPermanentDelete] =
     useState<NoteItem | null>(null);
+  const [pendingIds, setPendingIds] = useState<
+    Record<string, "restore" | "delete" | "unarchive" | "bin">
+  >({});
+
+  useEffect(() => {
+    const updateCols = () => {
+      setCols(window.innerWidth >= 640 ? 2 : 1);
+    };
+    updateCols();
+    window.addEventListener("resize", updateCols);
+    return () => window.removeEventListener("resize", updateCols);
+  }, []);
+
+  const setPendingAction = (
+    noteId: string,
+    action: "restore" | "delete" | "unarchive" | "bin" | null,
+  ) => {
+    setPendingIds((prev) => {
+      if (!action) {
+        const next = { ...prev };
+        delete next[noteId];
+        return next;
+      }
+      return { ...prev, [noteId]: action };
+    });
+  };
 
   const { data: archivedNotes = [], isLoading: isArchivedLoading } =
     useArchivedNotes(isOpen && !isBin);
@@ -73,33 +103,52 @@ export default function ArchiveBinModal({
   const notes = isBin ? binNotes : archivedNotes;
   const isLoading = isBin ? isBinLoading : isArchivedLoading;
 
-  const handleUnarchive = (noteId: string) => {
-    archiveMutation.mutate({ id: noteId, isArchived: false });
+  const handleUnarchive = async (note: NoteItem) => {
+    setPendingAction(note.id, "unarchive");
+    onRestoreStart?.(note);
+    try {
+      await archiveMutation.mutateAsync({ id: note.id, isArchived: false });
+    } finally {
+      setPendingAction(note.id, null);
+      onRestoreEnd?.(note.id);
+    }
   };
 
-  const handleMoveToBin = (noteId: string) => {
-    moveToBinMutation.mutate(noteId);
+  const handleMoveToBin = async (noteId: string) => {
+    setPendingAction(noteId, "bin");
+    try {
+      await moveToBinMutation.mutateAsync(noteId);
+    } finally {
+      setPendingAction(noteId, null);
+    }
   };
 
-  const handleRestore = (noteId: string) => {
-    restoreMutation.mutate(noteId);
+  const handleRestore = async (note: NoteItem) => {
+    setPendingAction(note.id, "restore");
+    onRestoreStart?.(note);
+    try {
+      await restoreMutation.mutateAsync(note.id);
+    } finally {
+      setPendingAction(note.id, null);
+      onRestoreEnd?.(note.id);
+    }
   };
 
-  const handleConfirmSingleDelete = () => {
+  const handleConfirmSingleDelete = async () => {
     if (!noteToPermanentDelete) return;
-    permanentDeleteMutation.mutate(noteToPermanentDelete.id, {
-      onSuccess: () => {
-        setNoteToPermanentDelete(null);
-      },
-    });
+    const noteId = noteToPermanentDelete.id;
+    setPendingAction(noteId, "delete");
+    try {
+      await permanentDeleteMutation.mutateAsync(noteId);
+      setNoteToPermanentDelete(null);
+    } finally {
+      setPendingAction(noteId, null);
+    }
   };
 
-  const handleConfirmEmptyBin = () => {
-    emptyBinMutation.mutate(undefined, {
-      onSuccess: () => {
-        setConfirmEmptyOpen(false);
-      },
-    });
+  const handleConfirmEmptyBin = async () => {
+    await emptyBinMutation.mutateAsync();
+    setConfirmEmptyOpen(false);
   };
 
   return (
@@ -148,8 +197,14 @@ export default function ArchiveBinModal({
                   disabled={emptyBinMutation.isPending}
                   className="rounded-full text-xs font-semibold px-3.5 cursor-pointer"
                 >
-                  <Trash2 size={13} />
-                  <span>Delete All</span>
+                  {emptyBinMutation.isPending ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={13} />
+                  )}
+                  <span>
+                    {emptyBinMutation.isPending ? "Deleting..." : "Delete All"}
+                  </span>
                 </Button>
               )}
               <button
@@ -195,221 +250,352 @@ export default function ArchiveBinModal({
               </div>
             ) : (
               <TooltipProvider delay={200}>
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {notes.map((note) => {
-                    const previewText = stripHtml(note.content || "");
-                    const textColor = getCardTextColor(note.color);
-                    return (
-                      <li key={note.id}>
-                        <article
-                          style={
-                            note.color
-                              ? { backgroundColor: note.color }
-                              : undefined
-                          }
-                          className={`group flex flex-col justify-between rounded-2xl border p-4 min-h-36 transition-all ${
-                            note.color
-                              ? "border-black/10 dark:border-white/15"
-                              : "border-border/80 bg-card hover:border-border"
-                          }`}
+                {(() => {
+                  const columns: NoteItem[][] = Array.from(
+                    { length: cols },
+                    () => [],
+                  );
+                  notes.forEach((note, index) => {
+                    columns[index % cols].push(note);
+                  });
+
+                  return (
+                    <div className="flex w-full gap-3 items-start">
+                      {columns.map((col, colIndex) => (
+                        <div
+                          key={colIndex}
+                          className="flex-1 flex flex-col gap-3 min-w-0"
                         >
-                          {isBin ? (
-                            <div>
-                              <h3
-                                className={`text-sm font-semibold leading-snug line-clamp-1 ${
-                                  note.textColor ? "" : textColor.title
-                                }`}
+                          {col.map((note) => {
+                            const textColor = getCardTextColor(note.color);
+                            const labelCount = getNoteLabels(note).length;
+                            const pendingAction = pendingIds[note.id];
+                            const isRestoringThis = pendingAction === "restore";
+                            const isDeletingThis = pendingAction === "delete";
+                            const isUnarchivingThis =
+                              pendingAction === "unarchive";
+                            const isMovingToBinThis = pendingAction === "bin";
+                            const isCardBusy =
+                              Boolean(pendingAction) ||
+                              emptyBinMutation.isPending;
+
+                            const cardBody = (
+                              <>
+                                {labelCount > 2 && (
+                                  <NoteLabel
+                                    note={note}
+                                    variant="inline"
+                                    className="mb-2.5"
+                                  />
+                                )}
+                                <div className="flex items-start justify-between gap-2">
+                                  <h3
+                                    className={`text-base font-semibold leading-snug break-words ${
+                                      note.textColor ? "" : textColor.title
+                                    }`}
+                                    style={
+                                      note.textColor
+                                        ? { color: note.textColor }
+                                        : undefined
+                                    }
+                                  >
+                                    {note.title || "Untitled"}
+                                  </h3>
+                                  {!isBin && (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`shrink-0 rounded-lg p-1 opacity-0 group-hover:opacity-100 transition-opacity ${
+                                        note.color
+                                          ? textColor.subtext
+                                          : "text-muted-foreground"
+                                      }`}
+                                    >
+                                      <Fullscreen size={14} />
+                                    </span>
+                                  )}
+                                </div>
+
+                                {note.content && (
+                                  <div
+                                    className={`note-content note-content-preview mt-2 text-sm leading-relaxed line-clamp-5 ${
+                                      note.textColor ? "" : textColor.body
+                                    }`}
+                                    style={
+                                      note.textColor
+                                        ? { color: note.textColor }
+                                        : undefined
+                                    }
+                                    dangerouslySetInnerHTML={{
+                                      __html: note.content,
+                                    }}
+                                  />
+                                )}
+
+                                {note.files &&
+                                  note.files.some((f) =>
+                                    f.type.startsWith("image/"),
+                                  ) && (
+                                    <div className="mt-3 grid grid-cols-2 gap-1.5">
+                                      {note.files
+                                        .filter((f) =>
+                                          f.type.startsWith("image/"),
+                                        )
+                                        .slice(0, 4)
+                                        .map((file) => (
+                                          <div
+                                            key={file.id}
+                                            className="relative rounded-lg overflow-hidden border border-border/80 bg-muted/30 aspect-video"
+                                          >
+                                            <img
+                                              src={file.url}
+                                              alt={file.name}
+                                              className="w-full h-full object-cover rounded-lg"
+                                            />
+                                          </div>
+                                        ))}
+                                    </div>
+                                  )}
+
+                                {note.subNotes && note.subNotes.length > 0 && (
+                                  <div
+                                    className={`mt-3 pt-2.5 border-t border-black/10 dark:border-white/10 flex items-center gap-1.5 text-xs ${
+                                      note.textColor ? "" : textColor.subtext
+                                    }`}
+                                  >
+                                    <ChevronRight size={12} />
+                                    <span>
+                                      {note.subNotes.length} subnote
+                                      {note.subNotes.length > 1 ? "s" : ""}
+                                    </span>
+                                  </div>
+                                )}
+                              </>
+                            );
+
+                            return (
+                              <article
+                                key={note.id}
                                 style={
-                                  note.textColor
-                                    ? { color: note.textColor }
+                                  note.color
+                                    ? { backgroundColor: note.color }
                                     : undefined
                                 }
+                                className={`relative group flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+                                  note.color
+                                    ? "border-black/10 dark:border-white/15"
+                                    : "border-border/80 bg-card hover:border-border"
+                                }`}
                               >
-                                {note.title || "Untitled"}
-                              </h3>
-                              {previewText && (
-                                <p
-                                  className={`mt-1.5 text-xs leading-relaxed line-clamp-3 ${
-                                    note.textColor ? "" : textColor.body
-                                  }`}
-                                  style={
-                                    note.textColor
-                                      ? { color: note.textColor }
-                                      : undefined
-                                  }
-                                >
-                                  {previewText}
-                                </p>
-                              )}
-                              {note.labels && note.labels.length > 0 && (
-                                <div className="mt-2.5 flex flex-wrap gap-1">
-                                  {note.labels.slice(0, 3).map((label) => (
-                                    <span
-                                      key={label}
-                                      className="rounded-full bg-background/70 border border-border/60 px-2 py-0.5 text-[10px] font-medium text-foreground"
-                                    >
-                                      {label}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <Link
-                              href={`/notes/${note.id}`}
-                              onClick={onClose}
-                              className="block flex-1 cursor-pointer"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <h3
-                                  className={`text-sm font-semibold leading-snug line-clamp-1 ${
-                                    note.textColor ? "" : textColor.title
-                                  }`}
-                                  style={
-                                    note.textColor
-                                      ? { color: note.textColor }
-                                      : undefined
-                                  }
-                                >
-                                  {note.title || "Untitled"}
-                                </h3>
-                                <span
-                                  aria-hidden="true"
-                                  className="shrink-0 rounded-lg p-1 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
-                                >
-                                  <Fullscreen size={14} />
-                                </span>
-                              </div>
-                              {previewText && (
-                                <p
-                                  className={`mt-1.5 text-xs leading-relaxed line-clamp-3 ${
-                                    note.textColor ? "" : textColor.body
-                                  }`}
-                                  style={
-                                    note.textColor
-                                      ? { color: note.textColor }
-                                      : undefined
-                                  }
-                                >
-                                  {previewText}
-                                </p>
-                              )}
-                              {note.labels && note.labels.length > 0 && (
-                                <div className="mt-2.5 flex flex-wrap gap-1">
-                                  {note.labels.slice(0, 3).map((label) => (
-                                    <span
-                                      key={label}
-                                      className="rounded-full bg-background/70 border border-border/60 px-2 py-0.5 text-[10px] font-medium text-foreground"
-                                    >
-                                      {label}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </Link>
-                          )}
+                                {labelCount > 0 && labelCount <= 2 && (
+                                  <NoteLabel note={note} />
+                                )}
 
-                          <div className="mt-4 pt-2.5 border-t border-border/50 flex items-center justify-between gap-2">
-                            {isBin && note.deletedAt ? (
-                              <time
-                                dateTime={note.deletedAt}
-                                className="text-[11px] text-muted-foreground"
-                              >
-                                {new Date(note.deletedAt).toLocaleDateString()}
-                              </time>
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground">
-                                {isBin ? "In Bin" : "Archived"}
-                              </span>
-                            )}
+                                <div
+                                  className={
+                                    labelCount > 0 && labelCount <= 2
+                                      ? "mt-9"
+                                      : ""
+                                  }
+                                >
+                                  {isBin ? (
+                                    <div>{cardBody}</div>
+                                  ) : (
+                                    <Link
+                                      href={`/notes/${note.id}`}
+                                      onClick={onClose}
+                                      className="block cursor-pointer"
+                                    >
+                                      {cardBody}
+                                    </Link>
+                                  )}
+                                </div>
 
-                            <div className="flex items-center gap-1.5">
-                              {isBin ? (
-                                <>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="secondary"
-                                        size="xs"
-                                        onClick={() => handleRestore(note.id)}
-                                        disabled={restoreMutation.isPending}
-                                        className="rounded-full px-2.5 cursor-pointer"
-                                      >
-                                        <RotateCcw size={12} />
-                                        <span>Restore</span>
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Restore note</TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="xs"
-                                        onClick={() =>
-                                          setNoteToPermanentDelete(note)
-                                        }
-                                        disabled={
-                                          permanentDeleteMutation.isPending
-                                        }
-                                        className="rounded-full px-2.5 cursor-pointer"
-                                      >
-                                        <Trash2 size={12} />
-                                        <span>Delete</span>
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      Delete permanently
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </>
-                              ) : (
-                                <>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="secondary"
-                                        size="xs"
-                                        onClick={() => handleUnarchive(note.id)}
-                                        disabled={archiveMutation.isPending}
-                                        className="rounded-full px-2.5 cursor-pointer"
-                                      >
-                                        <ArchiveRestore size={12} />
-                                        <span>Unarchive</span>
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      Move back to notes
-                                    </TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        onClick={() => handleMoveToBin(note.id)}
-                                        disabled={moveToBinMutation.isPending}
-                                        aria-label="Move to bin"
-                                        className="rounded-full text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-                                      >
-                                        <Trash2 size={13} />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>Move to bin</TooltipContent>
-                                  </Tooltip>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </article>
-                      </li>
-                    );
-                  })}
-                </ul>
+                                <div className="mt-4 pt-2.5 border-t border-black/10 dark:border-white/10 flex items-center justify-between gap-2">
+                                  {isBin && note.deletedAt ? (
+                                    <time
+                                      dateTime={note.deletedAt}
+                                      className={`text-[11px] ${
+                                        note.textColor ? "" : textColor.subtext
+                                      }`}
+                                      style={
+                                        note.textColor
+                                          ? { color: note.textColor }
+                                          : undefined
+                                      }
+                                    >
+                                      {new Date(
+                                        note.deletedAt,
+                                      ).toLocaleDateString()}
+                                    </time>
+                                  ) : (
+                                    <span
+                                      className={`text-[11px] ${
+                                        note.textColor ? "" : textColor.subtext
+                                      }`}
+                                      style={
+                                        note.textColor
+                                          ? { color: note.textColor }
+                                          : undefined
+                                      }
+                                    >
+                                      {isBin ? "In Bin" : "Archived"}
+                                    </span>
+                                  )}
+
+                                  <div className="flex items-center gap-1.5">
+                                    {isBin ? (
+                                      <>
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              variant="secondary"
+                                              size="xs"
+                                              onClick={() =>
+                                                handleRestore(note)
+                                              }
+                                              disabled={isCardBusy}
+                                              className={`rounded-full px-2.5 cursor-pointer ${
+                                                note.color
+                                                  ? "bg-black/80 text-white hover:bg-black dark:bg-zinc-900 dark:text-white dark:hover:bg-black"
+                                                  : ""
+                                              }`}
+                                            >
+                                              {isRestoringThis ? (
+                                                <Loader2
+                                                  size={12}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <RotateCcw size={12} />
+                                              )}
+                                              <span>
+                                                {isRestoringThis
+                                                  ? "Restoring..."
+                                                  : "Restore"}
+                                              </span>
+                                            </Button>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            Restore note
+                                          </TooltipContent>
+                                        </Tooltip>
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              variant="destructive"
+                                              size="xs"
+                                              onClick={() =>
+                                                setNoteToPermanentDelete(note)
+                                              }
+                                              disabled={isCardBusy}
+                                              className={`rounded-full px-2.5 cursor-pointer ${
+                                                note.color
+                                                  ? "bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:text-white dark:hover:bg-red-700"
+                                                  : ""
+                                              }`}
+                                            >
+                                              {isDeletingThis ? (
+                                                <Loader2
+                                                  size={12}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <Trash2 size={12} />
+                                              )}
+                                              <span>
+                                                {isDeletingThis
+                                                  ? "Deleting..."
+                                                  : "Delete"}
+                                              </span>
+                                            </Button>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            Delete permanently
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              variant="secondary"
+                                              size="xs"
+                                              onClick={() =>
+                                                handleUnarchive(note)
+                                              }
+                                              disabled={isCardBusy}
+                                              className={`rounded-full px-2.5 cursor-pointer ${
+                                                note.color
+                                                  ? "bg-black/80 text-white hover:bg-black dark:bg-zinc-900 dark:text-white dark:hover:bg-black"
+                                                  : ""
+                                              }`}
+                                            >
+                                              {isUnarchivingThis ? (
+                                                <Loader2
+                                                  size={12}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <ArchiveRestore size={12} />
+                                              )}
+                                              <span>
+                                                {isUnarchivingThis
+                                                  ? "Restoring..."
+                                                  : "Unarchive"}
+                                              </span>
+                                            </Button>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            Move back to notes
+                                          </TooltipContent>
+                                        </Tooltip>
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon-xs"
+                                              onClick={() =>
+                                                handleMoveToBin(note.id)
+                                              }
+                                              disabled={isCardBusy}
+                                              aria-label="Move to bin"
+                                              className={`rounded-full cursor-pointer ${
+                                                note.color
+                                                  ? "bg-black/15 text-current hover:bg-red-600 hover:text-white"
+                                                  : "text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                                              }`}
+                                            >
+                                              {isMovingToBinThis ? (
+                                                <Loader2
+                                                  size={13}
+                                                  className="animate-spin"
+                                                />
+                                              ) : (
+                                                <Trash2 size={13} />
+                                              )}
+                                            </Button>
+                                          </TooltipTrigger>
+                                          <TooltipContent>
+                                            Move to bin
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </TooltipProvider>
             )}
           </section>
@@ -448,9 +634,14 @@ export default function ArchiveBinModal({
               disabled={permanentDeleteMutation.isPending}
               className="cursor-pointer"
             >
-              {permanentDeleteMutation.isPending
-                ? "Deleting..."
-                : "Delete Forever"}
+              {permanentDeleteMutation.isPending && (
+                <Loader2 size={14} className="animate-spin" />
+              )}
+              <span>
+                {permanentDeleteMutation.isPending
+                  ? "Deleting..."
+                  : "Delete Forever"}
+              </span>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -485,7 +676,12 @@ export default function ArchiveBinModal({
               disabled={emptyBinMutation.isPending}
               className="cursor-pointer"
             >
-              {emptyBinMutation.isPending ? "Deleting..." : "Delete All"}
+              {emptyBinMutation.isPending && (
+                <Loader2 size={14} className="animate-spin" />
+              )}
+              <span>
+                {emptyBinMutation.isPending ? "Deleting..." : "Delete All"}
+              </span>
             </Button>
           </DialogFooter>
         </DialogContent>

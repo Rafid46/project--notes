@@ -19,6 +19,7 @@ interface NotesGridProps {
   onLoadMore?: () => void;
   hasMore?: boolean;
   selectedLabel?: Label | null;
+  restoringNoteIds?: Set<string>;
 }
 
 export default function NotesGrid({
@@ -34,6 +35,7 @@ export default function NotesGrid({
   onLoadMore,
   hasMore = false,
   selectedLabel,
+  restoringNoteIds,
 }: NotesGridProps) {
   const [cols, setCols] = useState(4);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -87,6 +89,7 @@ export default function NotesGrid({
               <NoteCard
                 key={note.id}
                 note={note}
+                isRestoring={restoringNoteIds?.has(note.id)}
                 onClick={() => onSelectNote(note.id)}
                 onUpdate={(updates) => onUpdateNote?.(note.id, updates)}
                 onDelete={onDeleteNote}
@@ -146,6 +149,7 @@ export default function NotesGrid({
               <NoteCard
                 key={note.id}
                 note={note}
+                isRestoring={restoringNoteIds?.has(note.id)}
                 onClick={() => onSelectNote(note.id)}
                 onUpdate={(updates) => onUpdateNote?.(note.id, updates)}
                 onDelete={onDeleteNote}

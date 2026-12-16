@@ -55,6 +55,7 @@ export default function HomeClient() {
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [isBinOpen, setIsBinOpen] = useState(false);
+  const [restoringNotes, setRestoringNotes] = useState<NoteItem[]>([]);
 
   useEffect(() => {
     const handleAiShortcut = (e: KeyboardEvent) => {
@@ -513,11 +514,30 @@ export default function HomeClient() {
     });
   };
 
+  const restoringNoteIds = useMemo(
+    () => new Set(restoringNotes.map((n) => n.id)),
+    [restoringNotes],
+  );
+
+  const handleRestoreStart = useCallback((note: NoteItem) => {
+    setRestoringNotes((prev) =>
+      prev.some((n) => n.id === note.id) ? prev : [note, ...prev],
+    );
+  }, []);
+
+  const handleRestoreEnd = useCallback((noteId: string) => {
+    setRestoringNotes((prev) => prev.filter((n) => n.id !== noteId));
+  }, []);
+
   const displayedNotes = useMemo(() => {
-    if (!selectedLabel) return notes;
+    const merged = [
+      ...restoringNotes.filter((rn) => !notes.some((n) => n.id === rn.id)),
+      ...notes,
+    ];
+    if (!selectedLabel) return merged;
     const targetName = selectedLabel.name.toLowerCase();
     const targetId = selectedLabel.id;
-    return notes.filter((note) => {
+    return merged.filter((note) => {
       const matchesLabelId = note.labelId === targetId;
       const matchesCategory = note.category?.toLowerCase() === targetName;
       const matchesLabelsArray = note.labels?.some(
@@ -538,7 +558,7 @@ export default function HomeClient() {
         subNoteMatches
       );
     });
-  }, [notes, selectedLabel]);
+  }, [notes, restoringNotes, selectedLabel]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-background text-foreground transition-colors duration-300">
@@ -574,6 +594,7 @@ export default function HomeClient() {
             onDeleteNote={handleDeleteNote}
             onArchiveNote={handleArchiveNote}
             selectedLabel={selectedLabel}
+            restoringNoteIds={restoringNoteIds}
           />
         ) : (
           <NotesGrid
@@ -594,6 +615,7 @@ export default function HomeClient() {
             onLoadMore={() => fetchNextPage()}
             hasMore={Boolean(hasNextPage && !isFetchingNextPage)}
             selectedLabel={selectedLabel}
+            restoringNoteIds={restoringNoteIds}
           />
         )}
       </div>
@@ -674,12 +696,16 @@ export default function HomeClient() {
         mode="archive"
         isOpen={isArchiveOpen}
         onClose={() => setIsArchiveOpen(false)}
+        onRestoreStart={handleRestoreStart}
+        onRestoreEnd={handleRestoreEnd}
       />
 
       <ArchiveBinModal
         mode="bin"
         isOpen={isBinOpen}
         onClose={() => setIsBinOpen(false)}
+        onRestoreStart={handleRestoreStart}
+        onRestoreEnd={handleRestoreEnd}
       />
 
       {limitNotice && (

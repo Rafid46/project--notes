@@ -553,7 +553,8 @@ export default function FolderWhiteboard() {
             dragItemRef.current.el ||
             cardElementsRef.current[dragItemRef.current.id];
           if (el) {
-            el.style.transform = `translate3d(${dragItemRef.current.currentX}px, ${dragItemRef.current.currentY}px, 0)`;
+            el.style.left = `${dragItemRef.current.currentX}px`;
+            el.style.top = `${dragItemRef.current.currentY}px`;
           }
         });
       }
@@ -647,7 +648,8 @@ export default function FolderWhiteboard() {
         const finalY = Math.round(currentY);
 
         if (el) {
-          el.style.transform = `translate3d(${finalX}px, ${finalY}px, 0)`;
+          el.style.left = `${finalX}px`;
+          el.style.top = `${finalY}px`;
         }
 
         const existing = folderLayoutRef.current[id] || {
@@ -804,50 +806,53 @@ export default function FolderWhiteboard() {
         }}
       >
         <div
-          className="absolute inset-0 h-full w-full pointer-events-none origin-top-left"
+          className="absolute left-0 top-0 pointer-events-none"
           style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
           }}
         >
-          {visibleFolderItems.map((item) => {
-            const layout = folderLayout[item.id] || {
-              x: 120,
-              y: 120,
-              width: DEFAULT_CARD_WIDTHS[item.category],
-            };
+          <div className="relative" style={{ zoom }}>
+            {visibleFolderItems.map((item) => {
+              const layout = folderLayout[item.id] || {
+                x: 120,
+                y: 120,
+                width: DEFAULT_CARD_WIDTHS[item.category],
+              };
 
-            return (
-              <div
-                key={item.id}
-                ref={(el) => {
-                  cardElementsRef.current[item.id] = el;
-                }}
-                className="absolute left-0 top-0 will-change-transform select-none hover:z-30 z-10"
-                style={{
-                  width: layout.width,
-                  transform: `translate3d(${layout.x}px, ${layout.y}px, 0)`,
-                }}
-                onClickCapture={(e) => {
-                  if (draggedRef.current) {
-                    e.stopPropagation();
-                  }
-                }}
-              >
-                <BoardFileCard
-                  item={item}
-                  isSelected={previewItemId === item.id}
-                  onPointerDown={(e) => handleCardPointerDown(e, item.id)}
-                  onResizePointerDown={(e) =>
-                    handleCardResizePointerDown(e, item)
-                  }
-                  onPreview={() => {
-                    if (draggedRef.current) return;
-                    setPreviewItemId(item.id);
+              return (
+                <div
+                  key={item.id}
+                  ref={(el) => {
+                    cardElementsRef.current[item.id] = el;
                   }}
-                />
-              </div>
-            );
-          })}
+                  className="absolute select-none hover:z-30 z-10"
+                  style={{
+                    width: layout.width,
+                    left: layout.x,
+                    top: layout.y,
+                  }}
+                  onClickCapture={(e) => {
+                    if (draggedRef.current) {
+                      e.stopPropagation();
+                    }
+                  }}
+                >
+                  <BoardFileCard
+                    item={item}
+                    isSelected={previewItemId === item.id}
+                    onPointerDown={(e) => handleCardPointerDown(e, item.id)}
+                    onResizePointerDown={(e) =>
+                      handleCardResizePointerDown(e, item)
+                    }
+                    onPreview={() => {
+                      if (draggedRef.current) return;
+                      setPreviewItemId(item.id);
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {(!folderName || folderItems.length === 0) && (

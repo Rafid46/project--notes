@@ -117,7 +117,7 @@ export function useDeleteNote() {
       return data.notes || [];
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      return queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
   });
 }
@@ -162,7 +162,7 @@ export function useArchiveNote() {
       return data.note;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      return queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
   });
 }
@@ -175,7 +175,7 @@ export function useRestoreNote() {
       return data.note;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      return queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
   });
 }
@@ -188,7 +188,7 @@ export function usePermanentDeleteNote() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      return queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
   });
 }
@@ -201,7 +201,7 @@ export function useEmptyBin() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      return queryClient.invalidateQueries({ queryKey: ["notes"] });
     },
   });
 }

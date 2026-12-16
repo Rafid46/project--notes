@@ -44,6 +44,7 @@ export interface NoteCardProps {
   style?: React.CSSProperties;
   disableLayoutAnimation?: boolean;
   isModal?: boolean;
+  isRestoring?: boolean;
   onClose?: () => void;
 }
 
@@ -59,6 +60,7 @@ export default function NoteCard({
   style,
   disableLayoutAnimation = false,
   isModal = false,
+  isRestoring = false,
   onClose,
 }: NoteCardProps) {
   const activeColorPickerNoteId = useColorPickerStore((s) => s.activeNoteId);
@@ -381,8 +383,8 @@ export default function NoteCard({
 
   return (
     <div
-      onClick={onClick}
-      onPointerDown={onPointerDown}
+      onClick={isRestoring ? undefined : onClick}
+      onPointerDown={isRestoring ? undefined : onPointerDown}
       style={{
         ...style,
         zIndex: isToolbarActive ? 100 : undefined,
@@ -410,6 +412,14 @@ export default function NoteCard({
           }`}
           style={note.color ? { backgroundColor: note.color } : undefined}
         >
+          {isRestoring && (
+            <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 rounded-2xl bg-background/75 backdrop-blur-xs pointer-events-auto">
+              <Loader2 size={22} className="animate-spin text-foreground" />
+              <span className="text-xs font-medium text-foreground">
+                Restoring...
+              </span>
+            </div>
+          )}
           {labelCount > 0 && labelCount <= 2 && <NoteLabel note={note} />}
 
           <Tooltip>

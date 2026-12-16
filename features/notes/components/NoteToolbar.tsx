@@ -22,6 +22,7 @@ import {
   Paperclip,
   Plus,
   Archive,
+  Loader2,
 } from "lucide-react";
 
 import {
@@ -117,6 +118,7 @@ export default function NoteToolbar({
 }: NoteToolbarProps) {
   const showFormatting = isModal || Boolean(contentRef);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isArchiveDialogOpen, setIsArchiveDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isLabelDropdownOpen, setIsLabelDropdownOpen] = useState(false);
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
@@ -140,6 +142,7 @@ export default function NoteToolbar({
 
   const handleArchive = () => {
     if (note.id.startsWith("temp-")) {
+      setIsArchiveDialogOpen(false);
       return;
     }
     archiveNoteMutation.mutate(
@@ -147,6 +150,10 @@ export default function NoteToolbar({
       {
         onSuccess: () => {
           onArchive?.(note.id);
+          setIsArchiveDialogOpen(false);
+        },
+        onError: () => {
+          setIsArchiveDialogOpen(false);
         },
       },
     );
@@ -656,7 +663,7 @@ export default function NoteToolbar({
               disabled={archiveNoteMutation.isPending || note.id.startsWith("temp-")}
               onClick={(e) => {
                 e.stopPropagation();
-                handleArchive();
+                setIsArchiveDialogOpen(true);
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className="p-2 text-white/80 hover:text-foreground hover:bg-muted rounded-full transition-colors outline-none cursor-pointer disabled:opacity-50"
@@ -728,6 +735,52 @@ export default function NoteToolbar({
             })}
           </DropdownMenuContent>
         </DropdownMenu>
+
+        <Dialog open={isArchiveDialogOpen} onOpenChange={setIsArchiveDialogOpen}>
+          <DialogContent
+            className="sm:max-w-[400px]"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <DialogHeader>
+              <DialogTitle>Archive note?</DialogTitle>
+              <DialogDescription>
+                This note will be moved to Archive and hidden from your main
+                workspace. You can unarchive it anytime.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="mt-4 flex gap-2 sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsArchiveDialogOpen(false);
+                }}
+                disabled={archiveNoteMutation.isPending}
+                className="cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleArchive();
+                }}
+                disabled={archiveNoteMutation.isPending}
+                className="cursor-pointer"
+              >
+                {archiveNoteMutation.isPending && (
+                  <Loader2 size={14} className="animate-spin" />
+                )}
+                <span>
+                  {archiveNoteMutation.isPending ? "Archiving..." : "Archive"}
+                </span>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
           <DialogContent

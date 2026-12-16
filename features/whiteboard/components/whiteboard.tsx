@@ -31,6 +31,7 @@ interface WhiteboardProps {
   onDeleteNote?: (noteId: string) => void;
   onArchiveNote?: (noteId: string) => void;
   selectedLabel?: Label | null;
+  restoringNoteIds?: Set<string>;
 }
 
 interface DragCardState {
@@ -55,6 +56,7 @@ export default function Whiteboard({
   onDeleteNote,
   onArchiveNote,
   selectedLabel,
+  restoringNoteIds,
 }: WhiteboardProps) {
   const activeColorPickerNoteId = useColorPickerStore((s) => s.activeNoteId);
   const [canvasColor, setCanvasColor] = useCanvasColor(COLOR_STORAGE_KEY);
@@ -406,7 +408,8 @@ export default function Whiteboard({
             dragCardRef.current.el ||
             cardElementsRef.current[dragCardRef.current.id];
           if (el) {
-            el.style.transform = `translate3d(${dragCardRef.current.currentX}px, ${dragCardRef.current.currentY}px, 0)`;
+            el.style.left = `${dragCardRef.current.currentX}px`;
+            el.style.top = `${dragCardRef.current.currentY}px`;
           }
         });
       }
@@ -485,7 +488,8 @@ export default function Whiteboard({
         const finalY = Math.round(currentY);
 
         if (el) {
-          el.style.transform = `translate3d(${finalX}px, ${finalY}px, 0)`;
+          el.style.left = `${finalX}px`;
+          el.style.top = `${finalY}px`;
         }
 
         const updatedPositions = {
@@ -597,56 +601,62 @@ export default function Whiteboard({
       }}
     >
       <div
-        className="absolute inset-0 h-full w-full pointer-events-none origin-top-left"
+        className="absolute left-0 top-0 pointer-events-none"
         style={{
-          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+          transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
         }}
       >
-        {allNotes.map((note, index) => {
-          const parentIdx = notes.findIndex((p) => p.id === note.id);
-          const pos =
-            selectedLabel && parentIdx !== -1
-              ? { x: 340 + parentIdx * 360, y: 120 }
-              : cardPositions[note.id] || { x: 340 + index * 360, y: 120 };
+        <div className="relative" style={{ zoom }}>
+          {allNotes.map((note, index) => {
+            const parentIdx = notes.findIndex((p) => p.id === note.id);
+            const pos =
+              selectedLabel && parentIdx !== -1
+                ? { x: 340 + parentIdx * 360, y: 120 }
+                : cardPositions[note.id] || { x: 340 + index * 360, y: 120 };
 
-          return (
-            <div
-              key={note.id}
-              ref={(el) => {
-                cardElementsRef.current[note.id] = el;
-              }}
-              className={`absolute left-0 top-0 will-change-transform select-none ${
-                activeColorPickerNoteId === note.id
-                  ? "z-50"
-                  : "hover:z-30 z-10"
-              }`}
-              style={{
-                transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
-                transition: selectedLabel ? "transform 250ms ease-out" : "none",
-                zIndex: activeColorPickerNoteId === note.id ? 100 : undefined,
-              }}
-              onClickCapture={(e) => {
-                if (draggedRef.current) {
-                  e.stopPropagation();
-                }
-              }}
-            >
-              <NoteCard
-                note={note}
-                disableLayoutAnimation={true}
-                onClick={() => {
-                  if (draggedRef.current) return;
-                  onSelectNote?.(note.id);
+            return (
+              <div
+                key={note.id}
+                ref={(el) => {
+                  cardElementsRef.current[note.id] = el;
                 }}
-                onPointerDown={(e) => handleCardPointerDown(e, note.id)}
-                onUpdate={(updates) => onUpdateNote?.(note.id, updates)}
-                onDelete={onDeleteNote}
-                onArchive={onArchiveNote}
-                className="w-80 pointer-events-auto cursor-grab active:cursor-grabbing select-none"
-              />
-            </div>
-          );
-        })}
+                className={`absolute select-none ${
+                  activeColorPickerNoteId === note.id
+                    ? "z-50"
+                    : "hover:z-30 z-10"
+                }`}
+                style={{
+                  left: pos.x,
+                  top: pos.y,
+                  transition: selectedLabel
+                    ? "left 250ms ease-out, top 250ms ease-out"
+                    : "none",
+                  zIndex: activeColorPickerNoteId === note.id ? 100 : undefined,
+                }}
+                onClickCapture={(e) => {
+                  if (draggedRef.current) {
+                    e.stopPropagation();
+                  }
+                }}
+              >
+                <NoteCard
+                  note={note}
+                  disableLayoutAnimation={true}
+                  isRestoring={restoringNoteIds?.has(note.id)}
+                  onClick={() => {
+                    if (draggedRef.current) return;
+                    onSelectNote?.(note.id);
+                  }}
+                  onPointerDown={(e) => handleCardPointerDown(e, note.id)}
+                  onUpdate={(updates) => onUpdateNote?.(note.id, updates)}
+                  onDelete={onDeleteNote}
+                  onArchive={onArchiveNote}
+                  className="w-80 pointer-events-auto cursor-grab active:cursor-grabbing select-none"
+                />
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {isLoading && (
